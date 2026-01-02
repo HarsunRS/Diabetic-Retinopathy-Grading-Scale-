@@ -60,44 +60,29 @@ def validate(model, loader, criterion, device):
     accuracy = 100 * correct / total
     return epoch_loss, accuracy
 
-def main():
+def main(model_type='default'):
     # Check if data exists
-    if not os.path.exists(os.path.join(config.DATA_DIR, 'trainLabels.csv')):
-        print(f"Data not found! Please ensure data is in {config.DATA_DIR} and 'trainLabels.csv' exists.")
+    if not os.path.exists(config.TRAIN_LABELS_CSV):
+        print(f"Data not found! Please ensure data is in {config.DATA_DIR} and {config.TRAIN_LABELS_CSV} exists.")
         return
 
     # Dataset and Loaders
     train_dataset = DiabeticRetinopathyDataset(
-        csv_file=os.path.join(config.DATA_DIR, 'trainLabels.csv'),
-        root_dir=os.path.join(config.DATA_DIR, 'train'),
+        csv_file=config.TRAIN_LABELS_CSV,
+        root_dir=config.TRAIN_DIR,
         transform=get_transforms(split='train')
     )
     
-    # Simple split for demo purposes (in reality, you should have a separate validation set/csv)
-    # Here we just use the same dataset for demo if no val csv exists
-    # Or split it:
     train_size = int(0.8 * len(train_dataset))
     val_size = len(train_dataset) - train_size
-    train_set, val_set = torch.utils.data.random_split(train_dataset, [train_size, val_size])
-    
-    # We need to update transform for val_set to use validation transforms (no augmentation)
-    # This is a bit tricky with random_split, so for strictness we might want to implement a custom split or separate csvs.
-    # For this MVP, we will accept that val_set keeps the train transforms or just create a new dataset instance for val if we had indices.
-    # To keep it simple: just use raw standard split, data augmentation on val is not fatal for a demo, but let's try to do it right.
-    # A cleaner way using indices:
-    # indices = list(range(len(train_dataset)))
-    # ... split indices ...
-    # train_sub = torch.utils.data.Subset(train_dataset, train_idx)
-    # val_sub = torch.utils.data.Subset(DiabeticRetinopathyDataset(..., transform=val_transform), val_idx)
     
     # Re-initializing for clean val transforms
     val_dataset = DiabeticRetinopathyDataset(
-         csv_file=os.path.join(config.DATA_DIR, 'trainLabels.csv'),
-         root_dir=os.path.join(config.DATA_DIR, 'train'),
+         csv_file=config.TRAIN_LABELS_CSV,
+         root_dir=config.TRAIN_DIR,
          transform=get_transforms(split='val')
     )
     
-    # Seed for reproducibility of split
     generator = torch.Generator().manual_seed(42)
     train_set, _ = torch.utils.data.random_split(train_dataset, [train_size, val_size], generator=generator)
     _, val_set = torch.utils.data.random_split(val_dataset, [train_size, val_size], generator=generator)
@@ -107,16 +92,17 @@ def main():
 
     # Model Setup
     device = config.DEVICE
-    print(f"Using device: {device}")
+    print(f"Using device: {device} | Training model: {model_type}")
     
-    model = get_model(pretrained=True).to(device)
+    model = get_model(model_type=model_type, pretrained=True).to(device)
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.Adam(model.parameters(), lr=config.LEARNING_RATE)
 
     # Training Loop
     best_acc = 0.0
+    save_path = config.MODEL_SAVE_PATH if model_type == 'default' else config.ADVANCED_MODEL_SAVE_PATH
     
-    print("Starting training...")
+    print(f"Starting training for {model_type}...")
     for epoch in range(config.NUM_EPOCHS):
         train_loss, train_acc = train_one_epoch(model, train_loader, criterion, optimizer, device)
         val_loss, val_acc = validate(model, val_loader, criterion, device)
@@ -127,10 +113,14 @@ def main():
         
         if val_acc > best_acc:
             best_acc = val_acc
-            torch.save(model.state_dict(), config.MODEL_SAVE_PATH)
-            print(f"Saved best model with acc: {best_acc:.2f}%")
+            torch.save(model.state_dict(), save_path)
+            print(f"Saved best {model_type} model with acc: {best_acc:.2f}%")
             
-    print("Training complete.")
+    print(f"Training for {model_type} complete.")
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--type', type=str, default='default', choices=['default', 'advanced'])
+    args = parser.parse_args()
+    main(model_type=args.type)

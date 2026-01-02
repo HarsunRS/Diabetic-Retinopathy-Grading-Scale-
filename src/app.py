@@ -12,6 +12,7 @@ import time
 from fpdf import FPDF
 import base64
 from datetime import datetime
+import json
 
 # Streamlit Page Config - Must be the first st command
 st.set_page_config(
@@ -56,15 +57,17 @@ st.markdown("""
 
 # Load Model
 @st.cache_resource
-def load_trained_model():
+def load_trained_model(model_type='default'):
     device = config.DEVICE
-    model = get_model(pretrained=False) # No need to download weights twice if we load state_dict
+    model = get_model(model_type=model_type, pretrained=False)
+    
+    path = config.MODEL_SAVE_PATH if model_type == 'default' else config.ADVANCED_MODEL_SAVE_PATH
     
     # Check if model exists
-    if os.path.exists(config.MODEL_SAVE_PATH):
-        model.load_state_dict(torch.load(config.MODEL_SAVE_PATH, map_location=device))
+    if os.path.exists(path):
+        model.load_state_dict(torch.load(path, map_location=device))
     else:
-        st.sidebar.warning(f"⚠️ No trained model found at `{config.MODEL_SAVE_PATH}`. Using random weights for demo.")
+        st.sidebar.warning(f"⚠️ No {model_type} model found. Using random weights.")
     
     model.to(device)
     model.eval()
@@ -121,17 +124,30 @@ def main():
         st.image("https://cdn-icons-png.flaticon.com/512/3004/3004458.png", width=100)
         st.title("Settings")
         st.markdown("---")
+        
+        st.subheader("Model Selection")
+        model_choice = st.selectbox(
+            "Select Diagnostic Engine",
+            ["Default (EfficientNet-B0)", "Advanced (SFANet Hybrid)"],
+            index=0
+        )
+        model_type = 'default' if "Default" in model_choice else 'advanced'
+        
+        st.markdown("---")
         confidence_threshold = st.slider("Confidence Threshold (%)", 0, 100, 50)
         st.markdown("---")
         st.markdown("### About")
-        st.info("This AI tool classifies Diabetic Retinopathy severity from fundus images using EfficientNet.")
+        if model_type == 'default':
+            st.info("Default model uses EfficientNet-B0 backbone for robust and fast classification.")
+        else:
+            st.success("Advanced SFANet uses a Hybrid CNN-Transformer architecture with Spectral analysis for superior precision.")
 
     # Main Content
     st.title("👁️ Diabetic Retinopathy Grading System")
     st.markdown("### Advanced AI Diagnostic Tool")
     
     # Tabs
-    tab1, tab2, tab3 = st.tabs(["🔍 Analysis", "📊 Statistics", "ℹ️ Guide"])
+    tab1, tab2, tab3, tab4 = st.tabs(["🔍 Analysis", "📊 Statistics", "⚖️ Comparison", "ℹ️ Guide"])
     
     with tab1:
         col1, col2 = st.columns([1, 1], gap="medium")
@@ -159,7 +175,7 @@ def main():
         with col2:
             st.markdown("#### Diagnostic Results")
             if uploaded_file is not None:
-                model = load_trained_model()
+                model = load_trained_model(model_type)
                 
                 analyze_btn = st.button('🚀 Analyze Image')
                 
@@ -235,6 +251,56 @@ def main():
         st.plotly_chart(fig_stats)
 
     with tab3:
+        st.header("⚖️ Model Performance Comparison")
+        if os.path.exists(config.METRICS_PATH):
+            with open(config.METRICS_PATH, 'r') as f:
+                metrics = json.load(f)
+            
+            m_types = list(metrics.keys())
+            
+            # Overall Accuracy Comparison
+            acc_data = pd.DataFrame({
+                'Model': [m.capitalize() for m in m_types],
+                'Accuracy': [metrics[m]['accuracy'] for m in m_types]
+            })
+            
+            fig_acc = px.bar(acc_data, x='Model', y='Accuracy', color='Model', 
+                             title="Overall Accuracy Comparison", range_y=[0, 1],
+                             text_auto='.2%', color_discrete_sequence=['#4CAF50', '#2196F3'])
+            st.plotly_chart(fig_acc, use_container_width=True)
+            
+            # Detailed Metrics
+            st.markdown("### Class-wise Performance")
+            metric_to_show = st.radio("Select Metric", ["precision", "recall", "f1-score"], horizontal=True)
+            
+            comparison_list = []
+            for m in m_types:
+                for label in config.CLASS_LABELS.values():
+                    if label in metrics[m]:
+                        comparison_list.append({
+                            'Model': m.capitalize(),
+                            'Severity': label,
+                            'Value': metrics[m][label][metric_to_show]
+                        })
+            
+            df_compare = pd.DataFrame(comparison_list)
+            fig_compare = px.bar(df_compare, x='Severity', y='Value', color='Model', barmode='group',
+                                 title=f"{metric_to_show.capitalize()} by Severity Class",
+                                 color_discrete_sequence=['#4CAF50', '#2196F3'])
+            st.plotly_chart(fig_compare, use_container_width=True)
+            
+            # Architecture Highlights
+            col_a, col_b = st.columns(2)
+            with col_a:
+                st.info("**Default Engine:** EfficientNet-B0")
+                st.write("- Balanced speed/accuracy\n- Standard CNN Approach\n- Low latency")
+            with col_b:
+                st.success("**Advanced Engine:** SFANet Hybrid")
+                st.write("- CNN-Transformer Fusion\n- Spectral Dominance Analysis\n- Higher precision on subtle lesions")
+        else:
+            st.warning("No comparison metrics found. Please run individual model evaluations to generate data.")
+
+    with tab4:
         st.header("Severity Levels Guide")
         st.markdown("""
         *   **0 - No DR**: No abnormalities.
